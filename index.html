@@ -56,6 +56,20 @@
     text-transform:uppercase; color:var(--dim2);
   }
   .meta-row .count{font-size:12.5px; color:var(--dim2)}
+  .tools{display:flex; align-items:center; gap:14px}
+  button.reload{
+    display:inline-flex; align-items:center; gap:7px;
+    padding:8px 14px; border-radius:9px; cursor:pointer;
+    border:1px solid var(--line2); background:rgba(77,227,255,.08);
+    color:var(--cyan); font:600 12.5px/1 -apple-system,"Segoe UI",Roboto,sans-serif;
+    transition:background .16s, transform .16s, box-shadow .16s;
+  }
+  button.reload:hover{background:rgba(77,227,255,.16); transform:translateY(-1px); box-shadow:0 6px 18px rgba(77,227,255,.16)}
+  button.reload:active{transform:translateY(0)}
+  button.reload[disabled]{opacity:.55; cursor:progress; transform:none; box-shadow:none}
+  button.reload svg{display:block}
+  button.reload.busy svg{animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
 
   .grid{display:grid; gap:14px; grid-template-columns:repeat(auto-fill,minmax(268px,1fr))}
 
@@ -126,7 +140,13 @@
 
   <div class="meta-row">
     <span class="label">Apps</span>
-    <span class="count" id="count">&nbsp;</span>
+    <div class="tools">
+      <span class="count" id="count">&nbsp;</span>
+      <button id="reload" class="reload" title="Re-fetch the file list from the repository">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><path d="M21 3v6h-6"></path></svg>
+        Load site files
+      </button>
+    </div>
   </div>
   <div class="grid" id="grid">
     <div class="skel"></div><div class="skel"></div><div class="skel"></div>
@@ -239,26 +259,43 @@
     return out;
   }
 
-  q.addEventListener("input", filter);
+  var reloadBtn = document.getElementById("reload");
+  var loading = false;
 
-  fetch(API, { headers: { "Accept": "application/vnd.github+json" } })
-    .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-    .then(function(json){
-      all = build(json.tree || []).concat(
-        [] // placeholder
-      );
-      // Adds entries that exist but were filtered as duplicates, then fallbacks if empty.
-      if(!all.length) all = FALLBACK.slice();
-      var hasGame = all.some(function(a){ return /jeu-de-yanzhi/i.test(a.href); });
-      if(!hasGame) all.push(FALLBACK[0]);
-      render(all);
-    })
-    .catch(function(err){
-      all = FALLBACK.slice();
-      render(all);
-      countEl.textContent += " · offline list";
-      console.warn("Hub: GitHub API unavailable —", err);
-    });
+  function load(){
+    if(loading) return;
+    loading = true;
+    reloadBtn.disabled = true;
+    reloadBtn.className = "reload busy";
+    countEl.textContent = "loading…";
+    grid.innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
+
+    fetch(API + "&_=" + Date.now(), { headers: { "Accept": "application/vnd.github+json" }, cache: "no-store" })
+      .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(json){
+        all = build(json.tree || []);
+        if(!all.length) all = FALLBACK.slice();
+        var hasGame = all.some(function(a){ return /jeu-de-yanzhi/i.test(a.href); });
+        if(!hasGame) all.push(FALLBACK[0]);
+        filter();
+      })
+      .catch(function(err){
+        all = FALLBACK.slice();
+        filter();
+        countEl.textContent = "offline list";
+        console.warn("Hub: GitHub API unavailable —", err);
+      })
+      .then(function(){
+        loading = false;
+        reloadBtn.disabled = false;
+        reloadBtn.className = "reload";
+      });
+  }
+
+  q.addEventListener("input", filter);
+  reloadBtn.addEventListener("click", load);
+
+  load();
 })();
 </script>
 </body>
