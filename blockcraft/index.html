@@ -1747,6 +1747,158 @@ window.__BC={camera:camera,player:player,settings:settings,renderer:renderer,sce
 applySettings();
 $('seed-input').value='';
 toastTimer=0;
+/* ===== mobile touch controls ===== */
+/* ============================================================
+   BLOCKCRAFT — mobile touch controls
+   ============================================================ */
+(function bcTouch(){
+  const TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints>0;
+  if(!TOUCH) return;
+
+  const st=document.createElement('style');
+  st.textContent=`
+  #bctLayer{position:absolute;inset:0;z-index:7;pointer-events:none;font-family:var(--font-ui)}
+  #bctJoy{position:absolute;left:14px;bottom:96px;width:124px;height:124px;border-radius:50%;
+    background:rgba(10,14,18,.34);border:2px solid rgba(255,255,255,.22);pointer-events:auto;touch-action:none}
+  #bctJoy i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;
+    background:rgba(255,255,255,.5);display:block;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+  #bctBtns{position:absolute;right:12px;bottom:94px;display:grid;grid-template-columns:62px 62px;gap:9px;
+    justify-items:center;align-items:end;pointer-events:auto}
+  #bctBtns button{width:62px;height:62px;border-radius:50%;border:2px solid rgba(255,255,255,.26);
+    background:rgba(12,16,20,.55);color:#f2f2ec;font:700 10px/1 var(--font-ui);letter-spacing:1px;
+    touch-action:none;-webkit-tap-highlight-color:transparent;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+  #bctBtns button.big{width:74px;height:74px;background:rgba(70,110,150,.62)}
+  #bctBtns button:active{filter:brightness(1.45)}
+  #bctSel{position:absolute;right:16px;bottom:246px;display:grid;grid-template-columns:44px 44px;gap:8px;
+    justify-items:center;pointer-events:auto}
+  #bctSel button{width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,255,255,.24);
+    background:rgba(12,16,20,.55);color:#f2f2ec;font:700 16px/1 var(--font-ui);touch-action:none}
+  #tips{display:none!important}
+  #hotbar{transform:translateX(-50%) scale(.80);transform-origin:bottom center;bottom:4px}
+  #selname{bottom:104px;font-size:12px}
+  /* keep the hub "back to menu" pill clear of the hotbar on small screens */
+  #ab-back{right:8px!important;bottom:64px!important;padding:4px 9px 4px 5px!important;
+    border-radius:9px!important;font-size:11px!important;line-height:1!important;opacity:.95}
+  #ab-back a{padding:0!important;font-size:11px!important;gap:3px!important}
+  #ab-back svg{width:13px!important;height:13px!important}
+  #lockhint{display:none!important}
+  `;
+  document.head.appendChild(st);
+
+  $('app').insertAdjacentHTML('beforeend',`
+  <div id="bctLayer" class="hidden">
+    <div id="bctJoy"><i></i></div>
+    <div id="bctSel">
+      <button id="bctPrev">&#8592;</button>
+      <button id="bctNext">&#8594;</button>
+    </div>
+    <div id="bctBtns">
+      <button id="bctJump">JUMP</button>
+      <button id="bctFly">FLY</button>
+      <button id="bctBreak">BREAK</button>
+      <button id="bctPlace" class="big">PLACE</button>
+    </div>
+  </div>`);
+
+  const layer=$('bctLayer');
+  function show(v){ layer.classList.toggle('hidden',!v); }
+
+  /* joystick */
+  const joy=$('bctJoy'), stick=joy.querySelector('i');
+  let pid=null,cx=0,cy=0, R=44, vec={x:0,y:0};
+  function applyJoy(){
+    const S=scheme();
+    keys[S.f]=vec.y<-0.25; keys[S.b]=vec.y>0.25;
+    keys[S.l]=vec.x<-0.25; keys[S.r]=vec.x>0.25;
+  }
+  joy.addEventListener('pointerdown',e=>{
+    e.preventDefault(); pid=e.pointerId;
+    const r=joy.getBoundingClientRect(); cx=r.left+r.width/2; cy=r.top+r.height/2;
+    try{ joy.setPointerCapture(pid); }catch(err){}
+  },{passive:false});
+  joy.addEventListener('pointermove',e=>{
+    if(e.pointerId!==pid)return;
+    let dx=e.clientX-cx, dy=e.clientY-cy;
+    const d=Math.hypot(dx,dy)||1;
+    if(d>R){ dx=dx/d*R; dy=dy/d*R; }
+    stick.style.transform='translate('+dx+'px,'+dy+'px)';
+    vec={x:dx/R,y:dy/R}; applyJoy();
+  });
+  function joyEnd(e){
+    if(e.pointerId!==pid)return;
+    pid=null; vec={x:0,y:0}; stick.style.transform=''; applyJoy();
+  }
+  joy.addEventListener('pointerup',joyEnd);
+  joy.addEventListener('pointercancel',joyEnd);
+
+  /* look around by dragging the world */
+  let lookId=null,lx=0,ly=0;
+  const gl=$('gl');
+  gl.addEventListener('pointerdown',e=>{
+    if(state!=='playing'||lookId!==null)return;
+    lookId=e.pointerId; lx=e.clientX; ly=e.clientY;
+  });
+  gl.addEventListener('pointermove',e=>{
+    if(e.pointerId!==lookId)return;
+    const dx=e.clientX-lx, dy=e.clientY-ly;
+    lx=e.clientX; ly=e.clientY;
+    const k=0.0032*(settings.sens/100);
+    player.yaw-=dx*k;
+    player.pitch=clamp(player.pitch-dy*k,-1.55,1.55);
+  });
+  function lookEnd(e){ if(e.pointerId===lookId) lookId=null; }
+  gl.addEventListener('pointerup',lookEnd);
+  gl.addEventListener('pointercancel',lookEnd);
+
+  /* actions */
+  const hold=(el,on,off)=>{
+    el.addEventListener('pointerdown',e=>{ e.preventDefault(); on(); },{passive:false});
+    el.addEventListener('pointerup',e=>{ e.preventDefault(); off&&off(); },{passive:false});
+    el.addEventListener('pointercancel',()=>{ off&&off(); });
+    el.addEventListener('pointerleave',()=>{ off&&off(); });
+  };
+  hold($('bctJump'),()=>{ keys.Space=true; },()=>{ keys.Space=false; });
+
+  let breakOn=false, breakT=0;
+  hold($('bctBreak'),()=>{ breakOn=true; if(target)breakBlock(); },()=>{ breakOn=false; });
+  setInterval(()=>{
+    if(!breakOn)return;
+    const now=performance.now();
+    if(now-breakT<170)return;
+    breakT=now;
+    if(target) breakBlock();
+  },60);
+
+  hold($('bctPlace'),()=>{ if(target) placeBlock(); });
+  $('bctFly').addEventListener('click',e=>{
+    e.preventDefault();
+    player.fly=!player.fly; player.vel.set(0,0,0);
+    toast(player.fly?'FLY MODE: ON':'FLY MODE: OFF');
+    if(player.fly) fNoise({type:'bandpass',freq:900,q:1.1,vol:.07,dur:.14,sweep:2400});
+  });
+
+  const step=(d)=>{
+    selected=(selected+d+9)%9;
+    refreshHotbar(); showSelName(); sfxSelect(selected);
+  };
+  $('bctPrev').addEventListener('click',e=>{ e.preventDefault(); step(-1); });
+  $('bctNext').addEventListener('click',e=>{ e.preventDefault(); step(1); });
+
+
+
+  /* show/hide with the game state */
+  let lastState='';
+  setInterval(()=>{
+    const s=String(state);
+    if(s===lastState)return;
+    lastState=s;
+    show(s==='playing'||s==='paused');
+    if(s==='playing'){ $('lockhint').classList.add('hidden'); }
+  },250);
+  show(true);
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden){ vec={x:0,y:0}; applyJoy(); breakOn=false; keys.Space=false; } });
+})();
+
 })();
 </script>
 
